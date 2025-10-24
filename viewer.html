@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BlendView 3D Viewer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            overflow: hidden;
+        }
+        
+        #canvas {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+            cursor: grab;
+        }
+        
+        #canvas:active {
+            cursor: grabbing;
+        }
+        
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 24px;
+            text-align: center;
+            z-index: 1000;
+        }
+        
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-top: 4px solid white;
+            border-radius: 50%;
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+            margin: 20px auto;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        #error {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            background: rgba(255, 0, 0, 0.8);
+            padding: 20px;
+            border-radius: 10px;
+            max-width: 500px;
+            z-index: 1000;
+        }
+        
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            display: flex;
+            gap: 10px;
+            z-index: 100;
+        }
+        
+        .control-btn {
+            background: rgba(255, 255, 255, 0.9);
+            border: none;
+            padding: 12px 20px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            transition: all 0.3s;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+        }
+        
+        .control-btn:hover {
+            background: white;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    
+    <div id="loading">
+        <div class="spinner"></div>
+        <div>Loading 3D Model...</div>
+    </div>
+    
+    <div id="error"></div>
+    
+    <div id="controls">
+        <button class="control-btn" onclick="viewer.resetCamera()">Reset View</button>
+        <button class="control-btn" onclick="viewer.toggleAutoRotate()">Auto Rotate</button>
+    </div>
+    
+    <!-- Load Three.js from CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+    
+    <!-- Inline viewer code - NO viewer.js file needed -->
+    <script>
+        console.log('=== BlendView Viewer Starting ===');
+        
+        // Get scene ID from URL
+        const pathParts = window.location.pathname.split('/');
+        const sceneId = pathParts[pathParts.length - 1] || '{{SCENE_ID}}';
+        const baseUrl = window.location.origin;
+        
+        console.log('Scene ID:', sceneId);
+        console.log('Base URL:', baseUrl);
+        
+        let viewer;
+        
+        class BlendViewViewer {
+            constructor() {
+                this.scene = null;
+                this.camera = null;
+                this.renderer = null;
+                this.model = null;
+                this.autoRotate = false;
+                this.initialCameraPosition = null;
+                
+                this.init();
+            }
+            
+            init() {
+                console.log('Initializing viewer...');
+                this.setupScene();
+                this.setupCamera();
+                this.setupRenderer();
+                this.setupLights();
+                this.setupControls();
+                this.loadModel(sceneId);
+                this.animate();
+                
+                window.addEventListener('resize', () => this.onWindowResize());
+            }
+            
+            setupScene() {
+                this.scene = new THREE.Scene();
+                this.scene.background = new THREE.Color(0x667eea);
+                console.log('✓ Scene setup complete');
+            }
+            
+            setupCamera() {
+                this.camera = new THREE.PerspectiveCamera(
+                    50,
+                    window.innerWidth / window.innerHeight,
+                    0.1,
+                    1000
+                );
+                this.camera.position.set(5, 3, 5);
+                this.camera.lookAt(0, 0, 0);
+                this.initialCameraPosition = this.camera.position.clone();
+                console.log('✓ Camera setup complete');
+            }
+            
+            setupRenderer() {
+                const canvas = document.getElementById('canvas');
+                this.renderer = new THREE.WebGLRenderer({ 
+                    canvas: canvas,
+                    antialias: true 
+                });
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.setPixelRatio(window.devicePixelRatio);
+                console.log('✓ Renderer setup complete');
+            }
+            
+            setupLights() {
+                const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+                this.scene.add(ambientLight);
+                
+                const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+                directionalLight.position.set(5, 5, 5);
+                this.scene.add(directionalLight);
+                console.log('✓ Lights setup complete');
+            }
+            
+            setupControls() {
+                const canvas = document.getElementById('canvas');
+                let isDragging = false;
+                let previousMousePosition = { x: 0, y: 0 };
+                
+                canvas.addEventListener('mousedown', (e) => {
+                    isDragging = true;
+                    previousMousePosition = { x: e.clientX, y: e.clientY };
+                });
+                
+                canvas.addEventListener('mousemove', (e) => {
+                    if (isDragging && this.model) {
+                        const deltaX = e.clientX - previousMousePosition.x;
+                        const deltaY = e.clientY - previousMousePosition.y;
+                        
+                        this.model.rotation.y += deltaX * 0.01;
+                        this.model.rotation.x += deltaY * 0.01;
+                        
+                        previousMousePosition = { x: e.clientX, y: e.clientY };
+                    }
+                });
+                
+                canvas.addEventListener('mouseup', () => {
+                    isDragging = false;
+                });
+                
+                canvas.addEventListener('mouseleave', () => {
+                    isDragging = false;
+                });
+                
+                canvas.addEventListener('wheel', (e) => {
+                    e.preventDefault();
+                    const delta = e.deltaY * 0.01;
+                    this.camera.position.z += delta;
+                    this.camera.position.z = Math.max(1, Math.min(50, this.camera.position.z));
+                });
+                
+                console.log('✓ Controls setup complete');
+            }
+            
+            loadModel(sceneId) {
+                const loader = new THREE.GLTFLoader();
+                const modelUrl = `${baseUrl}/api/scenes/${sceneId}.glb`;
+                
+                console.log('🔄 Loading model from:', modelUrl);
+                
+                loader.load(
+                    modelUrl,
+                    (gltf) => this.onModelLoaded(gltf),
+                    (progress) => this.onLoadProgress(progress),
+                    (error) => this.onLoadError(error)
+                );
+            }
+            
+            onModelLoaded(gltf) {
+                console.log('✓ Model loaded successfully!', gltf);
+                this.model = gltf.scene;
+                this.scene.add(this.model);
+                
+                // Center the model
+                const box = new THREE.Box3().setFromObject(this.model);
+                const center = box.getCenter(new THREE.Vector3());
+                this.model.position.sub(center);
+                
+                // Hide loading indicator
+                document.getElementById('loading').style.display = 'none';
+                
+                console.log('✓ Model added to scene and centered');
+            }
+            
+            onLoadProgress(xhr) {
+                if (xhr.lengthComputable) {
+                    const percent = (xhr.loaded / xhr.total) * 100;
+                    console.log('Loading:', percent.toFixed(2) + '%');
+                }
+            }
+            
+            onLoadError(error) {
+                console.error('✗ Error loading model:', error);
+                document.getElementById('loading').style.display = 'none';
+                const errorDiv = document.getElementById('error');
+                errorDiv.innerHTML = `
+                    <h3>Failed to load 3D model</h3>
+                    <p style="margin: 10px 0;">${error.message || 'Unknown error'}</p>
+                    <p style="font-size: 12px; margin-top: 10px;">
+                        <strong>Scene ID:</strong> ${sceneId}<br>
+                        <strong>URL:</strong> ${baseUrl}/api/scenes/${sceneId}.glb
+                    </p>
+                `;
+                errorDiv.style.display = 'block';
+            }
+            
+            resetCamera() {
+                this.camera.position.copy(this.initialCameraPosition);
+                this.camera.lookAt(0, 0, 0);
+                console.log('Camera reset');
+            }
+            
+            toggleAutoRotate() {
+                this.autoRotate = !this.autoRotate;
+                console.log('Auto-rotate:', this.autoRotate ? 'ON' : 'OFF');
+            }
+            
+            onWindowResize() {
+                this.camera.aspect = window.innerWidth / window.innerHeight;
+                this.camera.updateProjectionMatrix();
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+            
+            animate() {
+                requestAnimationFrame(() => this.animate());
+                
+                if (this.autoRotate && this.model) {
+                    this.model.rotation.y += 0.005;
+                }
+                
+                this.renderer.render(this.scene, this.camera);
+            }
+        }
+        
+        // Initialize viewer when page loads
+        viewer = new BlendViewViewer();
+        console.log('=== BlendView Viewer Initialized ===');
+    </script>
+</body>
+</html>
